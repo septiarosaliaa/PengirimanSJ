@@ -213,7 +213,8 @@ h2::before{content:"";width:3px;height:14px;border-radius:2px;background:var(--g
   <div id="tglk" hidden><label for="tglKirim">Tanggal kirim</label><input type="date" id="tglKirim"></div>
 
   <div class="grp">Pelanggan</div>
-  <div><label for="toko">Nama Toko / Pelanggan</label><input id="toko" list="tokoList" autocomplete="off" required><datalist id="tokoList"></datalist></div>
+  <div><label for="tokoSel">Nama Toko / Pelanggan</label><select id="tokoSel" required><option value="">Pilih toko…</option><option value="__baru">+ Lainnya (toko baru)</option></select></div>
+  <div id="tokoBaruBox" hidden><label for="toko">Nama toko baru</label><input id="toko" autocomplete="off" placeholder="Ketik nama toko baru"></div>
   <div class="two">
     <div><label for="pic">Kontak / PIC</label><input id="pic"></div>
     <div><label for="telp">No. Telepon</label><input id="telp" inputmode="tel"></div>
@@ -328,16 +329,36 @@ function hitung(){
 }
 $("add").onclick = addItem; addItem();
 
+// ---- pilihan toko (+ Lainnya untuk toko baru) ----
+const BARU = "__baru";
+function namaToko(){ return $("tokoSel").value === BARU ? $("toko").value.trim() : $("tokoSel").value; }
+function bangunToko(){
+  const sel = $("tokoSel"), cur = sel.value;
+  sel.innerHTML = "";
+  const add = (v, t) => { const o = document.createElement("option"); o.value = v; o.textContent = t; sel.appendChild(o); };
+  add("", "Pilih toko…");
+  KONTAK.map(k => k.nama).sort((a,b) => a.localeCompare(b, "id")).forEach(n => add(n, n));
+  add(BARU, "+ Lainnya (toko baru)");
+  sel.value = [...sel.options].some(o => o.value === cur) ? cur : "";
+  tokoUI();
+}
+function tokoUI(){
+  const baru = $("tokoSel").value === BARU;
+  $("tokoBaruBox").hidden = !baru; $("toko").required = baru;
+  cekToko();
+}
+$("tokoSel").onchange = () => { if($("tokoSel").value === BARU) $("toko").focus(); tokoUI(); };
+
 // ---- kontak otomatis ----
 function cekToko(){
-  const n = $("toko").value.trim().toLowerCase();
+  const n = namaToko().toLowerCase();
   const k = KONTAK.find(x => x.nama.trim().toLowerCase() === n);
   if(k){ $("pic").value = k.pic; $("telp").value = k.telp; autoFilled = true;
     $("kinfo").textContent = "Kontak diambil dari sheet Kontak."; }
   else{ if(autoFilled){ $("pic").value = ""; $("telp").value = ""; autoFilled = false; }
-    $("kinfo").textContent = n ? "Toko baru: PIC & telepon yang Anda isi akan disimpan ke sheet Kontak." : ""; }
+    $("kinfo").textContent = $("tokoSel").value === BARU ? "Toko baru: PIC & telepon yang Anda isi akan disimpan ke sheet Kontak." : ""; }
 }
-$("toko").oninput = cekToko;
+$("toko").oninput = cekToko; bangunToko();
 $("status").onchange = () => {
   const sudah = $("status").value === "Sudah Dikirim";
   $("tglk").hidden = !sudah; $("resiBox").hidden = !sudah;
@@ -351,9 +372,7 @@ async function muat(){
     const j = await api({action:"init"});
     say("", "", "sumMsg");
     KONTAK = j.toko;
-    $("tokoList").innerHTML = "";
-    KONTAK.forEach(k => { const o = document.createElement("option"); o.value = k.nama; $("tokoList").appendChild(o); });
-    cekToko(); renderPending(j.pending);
+    bangunToko(); renderPending(j.pending);
     $("sCount").textContent = j.pending.length;
     $("sPcs").textContent = j.pending.reduce((s,p) => s + (Number(p.total)||0), 0).toLocaleString("id-ID");
     $("sNoResi").textContent = j.pending.filter(p => p.sj === "-").length;
@@ -396,20 +415,21 @@ $("pin").onchange = muat; $("reload").onclick = muat; muat();
 $("f").onsubmit = async e => {
   e.preventDefault();
   if(API_URL.startsWith("PASTE")){ say("API_URL di index.html belum diisi.", "bad"); return; }
+  if(!namaToko()){ say("Pilih toko atau isi nama toko baru.", "bad"); return; }
   const items = ambilItems();
   if(!items.length){ say("Tambahkan minimal satu barang dengan qty.", "bad"); return; }
   const sudah = $("status").value === "Sudah Dikirim", file = $("resi").files[0];
   if(sudah && !file){ $("drop").classList.add("err"); say("Foto resi wajib diisi untuk pesanan yang sudah dikirim.", "bad"); $("drop").scrollIntoView({block:"center"}); return; }
   const btn = $("btn"); btn.disabled = true; say("Mengirim…");
   try{
-    const body = {tanggal:$("tanggal").value, sj:$("sj").value.trim(), toko:$("toko").value.trim(),
+    const body = {tanggal:$("tanggal").value, sj:$("sj").value.trim(), toko:namaToko(),
       pic:$("pic").value.trim(), telp:$("telp").value.trim(), catatan:$("catatan").value, status:$("status").value,
       tglKirim:$("tglKirim").value, total:hitung(), resi: file ? await kompres(file) : null,
       pesanan:items.map(i => i.produk + " — " + i.qty + " " + i.satuan).join("\n")};
     const j = await api(body);
     localStorage.setItem("pin", $("pin").value);
     say("Berhasil masuk ke spreadsheet (baris " + j.row + ").", "ok");
-    ["sj","toko","pic","telp"].forEach(i => $(i).value = ""); autoFilled = false; $("kinfo").textContent = "";
+    ["sj","toko","pic","telp"].forEach(i => $(i).value = ""); $("tokoSel").value = ""; tokoUI(); autoFilled = false; $("kinfo").textContent = "";
     $("resi").value = ""; resetDrop();
     $("items").innerHTML = ""; addItem(); hitung(); muat();
   }catch(err){ say("Gagal: " + err.message, "bad"); }
